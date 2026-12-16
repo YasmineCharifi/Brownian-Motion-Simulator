@@ -103,3 +103,45 @@ def theta(S, K, T, r, sigma, q=0.0, option_type="call"):
         )
 
     raise ValueError("Invalid option type")
+
+
+
+def price(S, K, T, r, sigma, q=0.0, option_type="call"):
+    """
+    Black-Scholes European option price.
+
+    S: Underlying asset price
+    K: Strike price
+    T: Time to maturity
+    r: Risk-free interest rate
+    sigma: Volatility
+    q: Continuous dividend yield
+    option_type: 'call' or 'put'
+    """
+
+    S = np.asarray(S, dtype=float)
+
+    if K <= 0 or T <= 0 or sigma <= 0:
+        raise ValueError("K, T and sigma must be positive.")
+
+    if np.any(S <= 0):
+        raise ValueError("S must be positive.")
+
+    d1, d2 = _d1_d2(S, K, T, r, sigma, q)
+
+    if option_type == "call":
+
+        return (
+            S * np.exp(-q*T) * norm.cdf(d1)
+            - K * np.exp(-r*T) * norm.cdf(d2)
+        )
+
+    elif option_type == "put":
+
+        return (
+            K * np.exp(-r*T) * norm.cdf(-d2)
+            - S * np.exp(-q*T) * norm.cdf(-d1)
+        )
+
+    else:
+        raise ValueError("Invalid option type")
