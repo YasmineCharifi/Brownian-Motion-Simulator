@@ -146,33 +146,12 @@ def price(S, K, T, r, sigma, q=0.0, option_type="call"):
     else:
         raise ValueError("Invalid option type")
 
-def crr_price(S, K, T, r, sigma, N=100, option_type="call", q=0.0):
+def crr_price(S, K, T, r, sigma, N=100,
+              option_type="call", q=0.0, american=False):
     """
     Cox-Ross-Rubinstein (CRR) binomial option pricing model.
 
-    Parameters
-    ----------
-    S : float
-        Current underlying asset price.
-    K : float
-        Strike price.
-    T : float
-        Time to maturity in years.
-    r : float
-        Risk-free interest rate.
-    sigma : float
-        Volatility.
-    N : int
-        Number of binomial steps.
-    option_type : str
-        'call' or 'put'.
-    q : float
-        Continuous dividend yield.
-
-    Returns
-    -------
-    float
-        European option price.
+    Supports both European and American options.
     """
 
     if S <= 0 or K <= 0:
@@ -187,7 +166,10 @@ def crr_price(S, K, T, r, sigma, N=100, option_type="call", q=0.0):
     if option_type not in ("call", "put"):
         raise ValueError("option_type must be 'call' or 'put'.")
 
-    # Length of each time step
+    if not isinstance(american, bool):
+        raise ValueError("american must be True or False.")
+
+    # Time step
     dt = T / N
 
     # Up and down factors
@@ -198,30 +180,48 @@ def crr_price(S, K, T, r, sigma, N=100, option_type="call", q=0.0):
     p = (np.exp((r - q) * dt) - d) / (u - d)
 
     if not 0 <= p <= 1:
-        raise ValueError(
-            "Invalid risk-neutral probability. "
-            "Increase N or check model parameters."
-        )
+        raise ValueError("Invalid risk-neutral probability.")
 
     # Discount factor
     discount = np.exp(-r * dt)
 
-    # Possible underlying prices at maturity
+    # Stock prices at maturity
     j = np.arange(N + 1)
 
     ST = S * (u ** j) * (d ** (N - j))
 
-    # Option payoff at maturity
+    # Payoff at maturity
     if option_type == "call":
         option_values = np.maximum(ST - K, 0)
     else:
         option_values = np.maximum(K - ST, 0)
 
     # Backward induction
-    for _ in range(N):
+    for i in range(N - 1, -1, -1):
+
+        # Continuation value
         option_values = discount * (
             p * option_values[1:]
             + (1 - p) * option_values[:-1]
         )
+
+        # Early exercise condition (American options)
+        if american:
+
+            j = np.arange(i + 1)
+
+            stock_prices = S * (u ** j) * (d ** (i - j))
+
+            if option_type == "call":
+                exercise_value = np.maximum(stock_prices - K, 0)
+
+            else:
+                exercise_value = np.maximum(K - stock_prices, 0)
+
+            # Choose the better of exercise and continuation
+            option_values = np.maximum(
+                option_values,
+                exercise_value
+            )
 
     return float(option_values[0])
