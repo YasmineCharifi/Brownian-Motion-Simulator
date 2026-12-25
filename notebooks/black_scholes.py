@@ -223,5 +223,68 @@ def crr_price(S, K, T, r, sigma, N=100,
                 option_values,
                 exercise_value
             )
-
     return float(option_values[0])
+
+def mc_price(S, K, T, r, sigma, N=10000,
+             option_type="call", q=0.0, seed=None):
+    """ Monte Carlo option pricing model.
+    under the Black-Scholes framework.
+    """
+    if S <= 0 or K <= 0:
+        raise ValueError("S and K must be positive.")
+    if T <= 0 or sigma <= 0:
+        raise ValueError("T and sigma must be positive.")
+    if not isinstance(N, int) or isinstance(N, bool) or N < 1:
+        raise ValueError("N must be a positive integer.")
+    if option_type not in ("call", "put"):
+        raise ValueError("option_type must be 'call' or 'put'.")
+    if seed is not None:
+        np.random.seed(seed)
+    # Simulate terminal stock prices
+    Z = np.random.standard_normal(N)
+    ST = S * np.exp((r - q - 0.5 * sigma**2) * T + sigma * np.sqrt(T) * Z)
+    # Calculate option payoffs
+    if option_type == "call":
+        payoffs = np.maximum(ST - K, 0)
+    else:
+        payoffs = np.maximum(K - ST, 0)
+    # Discount payoffs back to present value
+    discount = np.exp(-r * T)
+    price = discount * np.mean(payoffs)
+    se = discount * np.std(payoffs, ddof=1) / np.sqrt(N)
+    return price, se
+
+def asian_arithmetic_price(S, K, T, r, sigma, N=10000,
+                           option_type="call", q=0.0, seed=None):
+    """ Monte Carlo pricing for Asian options with arithmetic averaging.
+    under the Black-Scholes framework.
+    """
+    if S <= 0 or K <= 0:
+        raise ValueError("S and K must be positive.")
+    if T <= 0 or sigma <= 0:
+        raise ValueError("T and sigma must be positive.")
+    if not isinstance(N, int) or isinstance(N, bool) or N < 1:
+        raise ValueError("N must be a positive integer.")
+    if option_type not in ("call", "put"):
+        raise ValueError("option_type must be 'call' or 'put'.")
+    if seed is not None:
+        np.random.seed(seed)
+    # Simulate stock price paths
+    dt = T / N
+    Z = np.random.standard_normal((N, N))
+    S_paths = np.zeros_like(Z)
+    S_paths[0] = S
+    for t in range(1, N):
+        S_paths[t] = S_paths[t - 1] * np.exp(
+            (r - q - 0.5 * sigma**2) * dt + sigma * np.sqrt(dt) * Z[t]
+        )
+    # Calculate arithmetic average of stock prices
+    A = np.mean(S_paths, axis=0)
+    # Calculate option payoffs based on average price
+    if option_type == "call":
+        payoffs = np.maximum(A - K, 0)
+    else:
+        payoffs = np.maximum(K - A, 0)
+    # Discount payoffs back to present value
+    price = np.exp(-r * T) * np.mean(payoffs)
+    return price
