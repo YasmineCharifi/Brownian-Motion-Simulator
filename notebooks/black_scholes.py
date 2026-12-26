@@ -225,33 +225,77 @@ def crr_price(S, K, T, r, sigma, N=100,
             )
     return float(option_values[0])
 
+
 def mc_price(S, K, T, r, sigma, N=10000,
-             option_type="call", q=0.0, seed=None):
-    """ Monte Carlo option pricing model.
-    under the Black-Scholes framework.
+             option_type="call", q=0.0, seed=None,
+             antithetic=False, control_variate=False):
     """
+    Monte Carlo European option pricing under Black-Scholes.
+
+    Supports:
+    - Standard Monte Carlo
+    - Antithetic variates
+    - Control variates using the stock price
+    - Both variance reduction techniques
+    """
+
     if S <= 0 or K <= 0:
         raise ValueError("S and K must be positive.")
     if T <= 0 or sigma <= 0:
         raise ValueError("T and sigma must be positive.")
-    if not isinstance(N, int) or isinstance(N, bool) or N < 1:
-        raise ValueError("N must be a positive integer.")
+    if not isinstance(N, int) or isinstance(N, bool) or N < 2:
+        raise ValueError("N must be an integer >= 2.")
     if option_type not in ("call", "put"):
-        raise ValueError("option_type must be 'call' or 'put'.")
-    if seed is not None:
-        np.random.seed(seed)
-    # Simulate terminal stock prices
-    Z = np.random.standard_normal(N)
-    ST = S * np.exp((r - q - 0.5 * sigma**2) * T + sigma * np.sqrt(T) * Z)
-    # Calculate option payoffs
-    if option_type == "call":
-        payoffs = np.maximum(ST - K, 0)
+        raise ValueError("Invalid option type.")
+
+    rng = np.random.default_rng(seed)
+
+    # Generate random numbers
+    if antithetic:
+        n = (N + 1) // 2
+        Z = rng.standard_normal(n)
+        Z = np.concatenate([Z, -Z])[:N]
     else:
-        payoffs = np.maximum(K - ST, 0)
-    # Discount payoffs back to present value
+        Z = rng.standard_normal(N)
+
+    # Simulate terminal stock prices
+    ST = S * np.exp(
+        (r - q - 0.5 * sigma**2) * T
+        + sigma * np.sqrt(T) * Z
+    )
+
+    # Option payoffs
+    if option_type == "call":
+        payoff = np.maximum(ST - K, 0)
+    else:
+        payoff = np.maximum(K - ST, 0)
+
     discount = np.exp(-r * T)
-    price = discount * np.mean(payoffs)
-    se = discount * np.std(payoffs, ddof=1) / np.sqrt(N)
+
+    # Standard Monte Carlo
+    if not control_variate:
+        discounted_payoff = discount * payoff
+        return (
+            np.mean(discounted_payoff),
+            np.std(discounted_payoff, ddof=1) / np.sqrt(N)
+        )
+
+    # Control variate: discounted stock price
+    X = discount * ST
+    Y = discount * payoff
+
+    # Known theoretical expectation of X
+    EX = S * np.exp(-q * T)
+
+    # Estimate optimal control coefficient
+    beta = np.cov(Y, X, ddof=1)[0, 1] / np.var(X, ddof=1)
+
+    # Adjusted payoffs
+    adjusted_payoff = Y - beta * (X - EX)
+
+    price = np.mean(adjusted_payoff)
+    se = np.std(adjusted_payoff, ddof=1) / np.sqrt(N)
+
     return price, se
 
 def asian_arithmetic_price(S, K, T, r, sigma, N=10000,
