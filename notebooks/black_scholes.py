@@ -298,37 +298,107 @@ def mc_price(S, K, T, r, sigma, N=10000,
 
     return price, se
 
-def asian_arithmetic_price(S, K, T, r, sigma, N=10000,
-                           option_type="call", q=0.0, seed=None):
-    """ Monte Carlo pricing for Asian options with arithmetic averaging.
-    under the Black-Scholes framework.
+
+def asian_arithmetic(S, K, T, r, sigma, N=100000,
+                     M=252, option_type="call",
+                     q=0.0, seed=None,
+                     control_variate=False):
     """
+    Monte Carlo pricing of an arithmetic Asian option.
+
+    Control variate: corresponding geometric Asian option.
+    """
+
     if S <= 0 or K <= 0:
         raise ValueError("S and K must be positive.")
     if T <= 0 or sigma <= 0:
         raise ValueError("T and sigma must be positive.")
-    if not isinstance(N, int) or isinstance(N, bool) or N < 1:
-        raise ValueError("N must be a positive integer.")
+    if not isinstance(N, int) or isinstance(N, bool) or N < 2:
+        raise ValueError("N must be an integer >= 2.")
+    if not isinstance(M, int) or isinstance(M, bool) or M < 1:
+        raise ValueError("M must be a positive integer.")
     if option_type not in ("call", "put"):
-        raise ValueError("option_type must be 'call' or 'put'.")
-    if seed is not None:
-        np.random.seed(seed)
-    # Simulate stock price paths
-    dt = T / N
-    Z = np.random.standard_normal((N, N))
-    S_paths = np.zeros_like(Z)
-    S_paths[0] = S
-    for t in range(1, N):
-        S_paths[t] = S_paths[t - 1] * np.exp(
-            (r - q - 0.5 * sigma**2) * dt + sigma * np.sqrt(dt) * Z[t]
-        )
-    # Calculate arithmetic average of stock prices
-    A = np.mean(S_paths, axis=0)
-    # Calculate option payoffs based on average price
+        raise ValueError("Invalid option type.")
+
+    rng = np.random.default_rng(seed)
+
+    dt = T / M
+    Z = rng.standard_normal((N, M))
+
+    increments = (
+        (r - q - 0.5 * sigma**2) * dt
+        + sigma * np.sqrt(dt) * Z
+    )
+
+    log_paths = np.cumsum(increments, axis=1)
+    stock_paths = S * np.exp(log_paths)
+
+    # Arithmetic average
+    arithmetic_avg = np.mean(stock_paths, axis=1)
+
+    # Geometric average
+    geometric_avg = np.exp(np.mean(np.log(stock_paths), axis=1))
+
+    # Arithmetic Asian payoff
     if option_type == "call":
-        payoffs = np.maximum(A - K, 0)
+        payoff = np.maximum(arithmetic_avg - K, 0)
+        geometric_payoff = np.maximum(geometric_avg - K, 0)
     else:
-        payoffs = np.maximum(K - A, 0)
-    # Discount payoffs back to present value
-    price = np.exp(-r * T) * np.mean(payoffs)
-    return price
+        payoff = np.maximum(K - arithmetic_avg, 0)
+        geometric_payoff = np.maximum(K - geometric_avg, 0)
+
+    discount = np.exp(-r * T)
+
+    Y = discount * payoff
+
+    if not control_variate:
+        return (
+            np.mean(Y),
+            np.std(Y, ddof=1) / np.sqrt(N)
+        )
+
+    # Control variate using geometric Asian payoff
+    X = discount * geometric_payoff
+
+    # Exact expectation of geometric Asian payoff
+    # for equally spaced monitoring dates 1,...,M.
+
+    times = np.arange(1, M + 1) * dt
+
+    mean_log_G = (
+        np.log(S)
+        + (r - q - 0.5 * sigma**2) * np.mean(times)
+    )
+
+    var_log_G = (
+        sigma**2
+        * np.mean(np.minimum.outer(times, times))
+    )
+
+    mu = mean_log_G
+    v = np.sqrt(var_log_G)
+
+    d2 = (mu - np.log(K)) / v
+    d1 = d2 + v
+
+    if option_type == "call":
+        expected_geometric_payoff = (
+            np.exp(mu + var_log_G / 2) * norm.cdf(d1)
+            - K * norm.cdf(d2)
+        )
+    else:
+        expected_geometric_payoff = (
+            K * norm.cdf(-d2)
+            - np.exp(mu + var_log_G / 2) * norm.cdf(-d1)
+        )
+
+    EX = discount * expected_geometric_payoff
+
+    beta = np.cov(Y, X, ddof=1)[0, 1] / np.var(X, ddof=1)
+
+    adjusted_payoff = Y - beta * (X - EX)
+
+    return (
+        np.mean(adjusted_payoff),
+        np.std(adjusted_payoff, ddof=1) / np.sqrt(N)
+    )
